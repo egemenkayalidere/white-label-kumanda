@@ -1,0 +1,32 @@
+name: macOS setup smoke test
+
+on:
+  push:
+    branches: [main, qa/clean-mac-readme]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  setup-and-build:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the README dependency
+        run: brew install xcodegen
+      - name: Generate the default project
+        run: |
+          python3 setup.py --name ''
+          test "$(plutil -extract CFBundleDisplayName raw .local/Info.plist)" = 'TV Kumandası'
+      - name: Build for iOS Simulator
+        run: |
+          xcodebuild -project 'TV Kumandası.xcodeproj' -scheme TVRemote \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/white-label-build" CODE_SIGNING_ALLOWED=NO build
+      - name: Check QR utility and bridge
+        run: |
+          xcrun swiftc -typecheck MacBridge/QR.swift
+          python3 -B -m unittest discover -s Tests -p '*_test.py' -v
