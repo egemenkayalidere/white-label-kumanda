@@ -53,8 +53,9 @@ def adb(*args, transport, timeout=ADB_TIMEOUT):
     return adb_server("-t", str(transport), *args, timeout=timeout)
 
 
-def avd_name(run):
-    names = run("emu", "avd", "name").decode(errors="replace").splitlines()
+def avd_name(serial):
+    # ADB's emulator console selects by serial rather than transport ID.
+    names = adb_server("-s", serial, "emu", "avd", "name").decode(errors="replace").splitlines()
     return names[0].strip() if names else ""
 
 
@@ -78,7 +79,7 @@ def list_emulators(avd_name_filter=None):
     targets = []
     for serial, transport in online_transports().items():
         try:
-            name = avd_name(partial(adb, transport=transport))
+            name = avd_name(serial)
         except subprocess.SubprocessError:
             continue
         if AVD_PATTERN.fullmatch(name) and (avd_name_filter is None or name == avd_name_filter):
@@ -98,10 +99,9 @@ def selected_adb(headers, avd_name_filter=None):
     transport_id = int(transport)
     if online_transports().get(serial) != transport_id:
         raise TargetUnavailable("Emülatör bağlantısı değişti.")
-    run = partial(adb, transport=transport_id)
-    if avd_name(run) != name:
+    if avd_name(serial) != name:
         raise TargetUnavailable("Emülatör adı değişti.")
-    return run
+    return partial(adb, transport=transport_id)
 
 
 def encode_preview(raw):

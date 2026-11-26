@@ -31,8 +31,6 @@ class ConnectionTests(unittest.TestCase):
                 capture_timeouts = []
 
                 def adb(*args, transport, timeout=bridge.ADB_TIMEOUT):
-                    if args[0] == "emu":
-                        return {10: b"TV_Alpha", 11: b"TV_Beta", 12: b"Pixel 9 (API 35)"}[transport] + b"\nOK"
                     commands.append((transport, *args))
                     if args[0] == "exec-out":
                         capture_timeouts.append(timeout)
@@ -46,6 +44,16 @@ class ConnectionTests(unittest.TestCase):
                            b"emulator-5558 device model:atv transport_id:12\n"
                            b"emulator-5560 offline transport_id:13\n"
                            b"physical device model:phone transport_id:14\n")
+
+                def adb_server(*args):
+                    if args == ("devices", "-l"):
+                        return devices
+                    self.assertEqual(args, ("-s", args[1], "emu", "avd", "name"))
+                    return {
+                        "emulator-5554": b"TV_Alpha",
+                        "emulator-5556": b"TV_Beta",
+                        "emulator-5558": b"Pixel 9 (API 35)",
+                    }[args[1]] + b"\nOK"
 
                 def send(method, path, data=None, token=None, origin=None,
                          target=("emulator-5554", "TV_Alpha", "10")):
@@ -67,7 +75,7 @@ class ConnectionTests(unittest.TestCase):
                         connection.close()
 
                 try:
-                    with patch.object(bridge, "adb", adb), patch.object(bridge, "adb_server", return_value=devices):
+                    with patch.object(bridge, "adb", adb), patch.object(bridge, "adb_server", adb_server):
                         self.assertEqual(send("GET", "/frame")[0], 403)
                         self.assertEqual(send("GET", "/emulators")[0], 403)
                         self.assertEqual(send("POST", "/key", {"key": "ok"})[0], 403)
