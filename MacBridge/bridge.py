@@ -74,25 +74,27 @@ def online_transports():
     return devices
 
 
-def list_emulators():
+def list_emulators(avd_name_filter=None):
     targets = []
     for serial, transport in online_transports().items():
         try:
             name = avd_name(partial(adb, transport=transport))
         except subprocess.SubprocessError:
             continue
-        if AVD_PATTERN.fullmatch(name):
+        if AVD_PATTERN.fullmatch(name) and (avd_name_filter is None or name == avd_name_filter):
             targets.append({"serial": serial, "name": name, "transport": transport})
     return sorted(targets, key=lambda target: (target["name"], target["serial"]))
 
 
-def selected_adb(headers):
+def selected_adb(headers, avd_name_filter=None):
     serial = headers.get("X-Emulator-Serial")
     name = headers.get("X-Emulator-Name")
     transport = headers.get("X-Emulator-Transport")
     if (not SERIAL_PATTERN.fullmatch(serial or "") or not AVD_PATTERN.fullmatch(name or "")
             or not re.fullmatch(r"[0-9]{1,10}", transport or "")):
         raise TargetUnavailable("Emülatör kimliği geçersiz.")
+    if avd_name_filter is not None and name != avd_name_filter:
+        raise TargetUnavailable("Emülatör başlatılan hedefle eşleşmiyor.")
     transport_id = int(transport)
     if online_transports().get(serial) != transport_id:
         raise TargetUnavailable("Emülatör bağlantısı değişti.")
@@ -176,9 +178,10 @@ class Bridge(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, tls, bearer_path):
+    def __init__(self, address, tls, bearer_path, avd_name_filter=None):
         super().__init__(address, Handler)
         self.tls = tls
+        self.avd_name_filter = avd_name_filter
         self.bearer_path = bearer_path
         self.bearer = bearer_path.read_text().strip() if bearer_path.exists() else ""
         self.pair_code = secrets.token_urlsafe(32)
@@ -255,7 +258,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(403)
         if self.path == "/emulators":
             try:
-                return self.reply(200, {"emulators": list_emulators()})
+                return self.reply(200, {"emulators": list_emulators(self.server.avd_name_filter)})
             except subprocess.SubprocessError:
                 return self.reply(503)
         if self.path != "/frame":
@@ -263,7 +266,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.server.capture.acquire(blocking=False):
             return self.reply(429)
         try:
-            run = selected_adb(self.headers)
+            run = selected_adb(self.headers, self.server.avd_name_filter)
             image = capture_frame(run)
             self.reply(200, image, "image/png")
         except TargetUnavailable:
@@ -307,7 +310,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if time.monotonic() - self.server.last_key < 0.12:
                 return self.reply(429)
-            run = selected_adb(self.headers)
+            run = selected_adb(self.headers, self.server.avd_name_filter)
             command(run)
             self.server.last_key = time.monotonic()
             self.reply(200)
@@ -323,10 +326,13 @@ def main():
     global ADB
     parser = argparse.ArgumentParser()
     parser.add_argument("--address", required=True, type=ipaddress.IPv4Address)
+    parser.add_argument("--avd", help="Only expose the Android AVD with this name.")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--adb", default=os.environ.get("KUMANDA_ADB"), help="ADB executable path or command.")
     parser.add_argument("--state-dir", type=Path, help="Separate absolute state directory for 127.0.0.1 QA.")
     args = parser.parse_args()
+    if args.avd is not None and not AVD_PATTERN.fullmatch(args.avd):
+        parser.error("AVD name is not supported.")
     address = str(args.address)
     home = PROJECT_STATE
     if address == "127.0.0.1":
@@ -353,7 +359,7 @@ def main():
     tls.load_cert_chain(cert, key)
     der = ssl.PEM_cert_to_DER_cert(cert.read_text())
     pin = hashlib.sha256(der).hexdigest()
-    with Bridge((address, args.port), tls, address_dir / "paired-client") as bridge:
+    with Bridge((address, args.port), tls, address_dir / "paired-client", args.avd) as bridge:
         pairing = "tvremote://pair?" + urlencode(
             dict(host=address, port=bridge.server_port, pin=pin, code=bridge.pair_code)
         )

@@ -143,6 +143,14 @@ class ConnectionTests(unittest.TestCase):
                         with patch.object(bridge, "adb_server", return_value=devices.replace(b"transport_id:10", b"transport_id:20")):
                             self.assertEqual(send("GET", "/frame", token=token, target=prova)[0], 409)
                         self.assertEqual(commands, recorded)
+                        service.avd_name_filter = "TV_Alpha"
+                        status, inventory = send("GET", "/emulators", token=token)
+                        self.assertEqual(status, 200)
+                        self.assertEqual(json.loads(inventory)["emulators"], [
+                            {"serial": "emulator-5554", "name": "TV_Alpha", "transport": 10},
+                        ])
+                        self.assertEqual(send("POST", "/key", {"key": "ok"}, token, target=demo)[0], 409)
+                        self.assertEqual(commands, recorded)
                         self.assertEqual((root / "pair").stat().st_mode & 0o777, 0o600)
                 finally:
                     service.shutdown()

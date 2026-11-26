@@ -2,7 +2,7 @@ name: macOS setup smoke test
 
 on:
   push:
-    branches: [main, qa/clean-mac-readme]
+    branches: [main]
   pull_request:
     branches: [main]
 

@@ -55,14 +55,15 @@ def main():
             choices = ", ".join(candidates)
             parser.error(f"AVD’yi --avd ile seçin. Mevcut AVD’ler: {choices}" if choices else
                          "Android Studio Device Manager’da bir Android TV AVD’si oluşturun.")
+        launched = None
         if name not in running:
             if name not in installed:
                 parser.error(f"AVD bulunamadı: {name}")
             log = ROOT / ".local" / "emulator.log"
             log.parent.mkdir(exist_ok=True)
             with log.open("a") as stream:
-                subprocess.Popen([emulator, "-avd", name], stdin=subprocess.DEVNULL,
-                                 stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+                launched = subprocess.Popen([emulator, "-avd", name], stdin=subprocess.DEVNULL,
+                                            stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
 
         print(f"{name} bekleniyor…", flush=True)
         deadline = time.monotonic() + 150
@@ -73,6 +74,8 @@ def main():
                     break
             except subprocess.SubprocessError:
                 pass
+            if launched is not None and launched.poll() is not None:
+                parser.error(f"Android TV açılamadı. Emülatör günlüğü: {log}")
             time.sleep(2)
         else:
             parser.error("Android TV hazır olmadı. Android Studio’yu ve .local/emulator.log dosyasını kontrol edin.")
@@ -80,7 +83,7 @@ def main():
         command = [str(ROOT / "MacBridge/start.sh")]
         if args.address:
             command.append(args.address)
-        command.extend(["--adb", str(adb)])
+        command.extend(["--adb", str(adb), "--avd", name])
         if args.port is not None:
             command.extend(["--port", str(args.port)])
         if args.state_dir is not None:
